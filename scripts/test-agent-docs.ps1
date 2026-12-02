@@ -764,15 +764,17 @@ try {
 
     $dataContractPath = Join-Path $fixtureRoot 'scripts\RatScannerData.ps1'
     $dataContract = Get-Content -LiteralPath $dataContractPath -Raw
-    $releaseTagLiteralOnly = $dataContract.Replace(
-        '$script:RatScannerDataReleaseTag = ''data-f1f047dc5d38ee43''',
-        '$script:RatScannerDataReleaseTag = ''latest''')
-    if ($releaseTagLiteralOnly -eq $dataContract) {
+    $tagAssignment = [regex]::Match(
+        $dataContract,
+        '(?m)^[ \t]*\$script:RatScannerDataReleaseTag[ \t]*=[ \t]*''data-[0-9a-f]{16}''')
+    if (-not $tagAssignment.Success) {
         throw 'Fixture mutation did not apply: the release tag assignment was not found.'
     }
+    $unpinnedDataContract = $dataContract.Replace($tagAssignment.Value, '$script:RatScannerDataReleaseTag = ''latest''')
+    $quotedTagAssignment = $tagAssignment.Value.Replace("'", "''")
     [System.IO.File]::WriteAllText(
         $dataContractPath,
-        $releaseTagLiteralOnly + "`n`$unused = 'RatScannerDataReleaseTag = ''data-f1f047dc5d38ee43'''`n")
+        $unpinnedDataContract + "`n`$unused = '$quotedTagAssignment'`n")
     try {
         Invoke-IntegrityCheck -ShouldPass $false -ExpectedText 'must pin a content-addressed data release tag' -Scenario 'a string literal cannot authorize the data release tag'
     }
@@ -780,13 +782,9 @@ try {
         Restore-FixtureFile -RelativePath 'scripts\RatScannerData.ps1'
     }
 
-    $dataContract = Get-Content -LiteralPath $dataContractPath -Raw
-    $releaseTagCommentOnly = $dataContract.Replace(
-        '$script:RatScannerDataReleaseTag = ''data-f1f047dc5d38ee43''',
-        '$script:RatScannerDataReleaseTag = ''latest''')
     [System.IO.File]::WriteAllText(
         $dataContractPath,
-        $releaseTagCommentOnly + "`n# RatScannerDataReleaseTag = 'data-f1f047dc5d38ee43'`n")
+        $unpinnedDataContract + "`n# $($tagAssignment.Value)`n")
     try {
         Invoke-IntegrityCheck -ShouldPass $false -ExpectedText 'must pin a content-addressed data release tag' -Scenario 'a comment cannot authorize the data release tag'
     }

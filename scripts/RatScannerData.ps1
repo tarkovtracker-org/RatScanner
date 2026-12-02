@@ -1,6 +1,6 @@
 $script:RatScannerDataRepository = 'tarkovtracker-org/RatScannerData'
-$script:RatScannerDataReleaseTag = 'data-f1f047dc5d38ee43'
-$script:RatScannerDataArchiveSha256 = 'bce49e8bc7dde57ad46fb95010627831d4483db2273d554e3add6c49388a3b38'
+$script:RatScannerDataReleaseTag = 'data-721f2f3b749c1737'
+$script:RatScannerDataArchiveSha256 = 'a28fb5af342137f0a1d7f63d483ec185d1568823eb3d449e152647c69ede7f86'
 $script:RatScannerDataManifestSchema = 1
 $script:RatScannerDataMinimumIconCount = 4000
 

@@ -40,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-data.ps1
 powershell -ExecutionPolicy Bypass -File scripts\setup-data.ps1 -Force
 ```
 
-Data source: pinned GitHub release `tarkovtracker-org/RatScannerData@data-f1f047dc5d38ee43` into **`src\App\Data\`**. `setup-data.ps1` downloads `Data.zip`, `Data.zip.sha256`, and `manifest.json`, verifies the archive against both the published checksum and the repository pin, and validates the embedded manifest before replacing an existing installation.
+`setup-data.ps1` installs the RatScannerData release pinned in `scripts/RatScannerData.ps1` into **`src\App\Data\`**. It verifies `Data.zip` against the published checksum and repository pin, then checks the embedded manifest against the published manifest before replacing an existing installation.
 
 Use `-DestinationPath <path>` when the verified payload belongs somewhere other than `src\App\Data`, such as `publish\Data`. Advancing the data release requires updating the tag and archive SHA-256 together in `scripts\RatScannerData.ps1` after validating the new release.
 
