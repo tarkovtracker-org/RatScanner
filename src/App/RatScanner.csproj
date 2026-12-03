@@ -17,7 +17,7 @@
 		  Every published build gets a unique value/tag. Number iterations toward one
 		  stable target (e.g. 4.0.1-beta.1 -> beta.2 -> rc.1 -> 4.0.1).
 		-->
-		<Version>4.1.0-beta.3</Version>
+		<Version>4.1.0-beta.4</Version>
 		<Product>RatScanner</Product>
 		<AssemblyTitle>RatScanner</AssemblyTitle>
 		<Company>TarkovTracker.org</Company>
