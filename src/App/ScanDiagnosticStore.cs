@@ -14,10 +14,17 @@ namespace RatScanner;
 
 internal readonly record struct ScanDiagnosticDetection(string? ItemId, string? ItemName, float Confidence);
 
+internal enum ScanDiagnosticExportError
+{
+    Unavailable,
+    InProgress,
+    WriteFailed,
+}
+
 internal readonly record struct ScanDiagnosticExportResult(
     bool Succeeded,
     string? Directory,
-    string? Error,
+    ScanDiagnosticExportError? Error,
     int DroppedCaptures = 0
 );
 
@@ -59,7 +66,7 @@ internal sealed class ScanDiagnosticStore : IDisposable
     {
         lock (_sync)
         {
-            if (_disposed || _collecting || _exporting)
+            if (_disposed || _collecting || _exporting || _session.Count != 0)
                 return false;
 
             ClearSession();
@@ -173,9 +180,9 @@ internal sealed class ScanDiagnosticStore : IDisposable
         lock (_sync)
         {
             if (_disposed)
-                return new(false, null, "Diagnostic storage is no longer available.");
+                return new(false, null, ScanDiagnosticExportError.Unavailable);
             if (_exporting)
-                return new(false, null, "Another diagnostic export is in progress.");
+                return new(false, null, ScanDiagnosticExportError.InProgress);
 
             startedAtUtc = _sessionStartedAtUtc;
             droppedCaptures = _droppedCaptures;
@@ -274,7 +281,7 @@ internal sealed class ScanDiagnosticStore : IDisposable
                     Logger.LogWarning("Unable to remove an incomplete scan diagnostics export.", cleanupException);
                 }
             }
-            return new(false, null, exception.Message);
+            return new(false, null, ScanDiagnosticExportError.WriteFailed);
         }
         finally
         {

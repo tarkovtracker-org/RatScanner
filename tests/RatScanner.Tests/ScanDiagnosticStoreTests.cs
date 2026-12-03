@@ -53,7 +53,7 @@ public class ScanDiagnosticStoreTests
             Assert.False(store.IsRecordingSession);
 
             ScanDiagnosticExportResult next = store.Export();
-            Assert.True(next.Succeeded, next.Error);
+            Assert.True(next.Succeeded, next.Error?.ToString());
             Assert.False(File.Exists(Path.Combine(next.Directory!, "scan-session.json")));
             using Bitmap latest = new(Path.Combine(next.Directory!, "capture.png"));
             Assert.Equal(Color.Green.ToArgb(), latest.GetPixel(0, 0).ToArgb());
@@ -114,13 +114,15 @@ public class ScanDiagnosticStoreTests
 
             ScanDiagnosticExportResult failed = store.Export();
             Assert.False(failed.Succeeded);
-            Assert.NotNull(failed.Error);
+            Assert.Equal(ScanDiagnosticExportError.WriteFailed, failed.Error);
             Assert.False(store.IsRecordingSession);
+            Assert.False(store.StartSession());
 
             RatConfig.Paths.Debug = root;
             ScanDiagnosticExportResult retry = store.Export();
             JToken frame = Assert.Single(Assert.IsType<JArray>(ReadSessionIndex(retry)["captures"]));
             AssertCapture(retry.Directory!, frame, 5, Color.Blue, "fixture-item");
+            Assert.True(store.StartSession());
         });
     }
 
@@ -164,9 +166,9 @@ public class ScanDiagnosticStoreTests
             ScanDiagnosticExportResult result = store.Export();
             ScanDiagnosticExportResult repeatedResult = store.Export();
 
-            Assert.True(result.Succeeded, result.Error);
+            Assert.True(result.Succeeded, result.Error?.ToString());
             Assert.NotNull(result.Directory);
-            Assert.True(repeatedResult.Succeeded, repeatedResult.Error);
+            Assert.True(repeatedResult.Succeeded, repeatedResult.Error?.ToString());
             Assert.NotNull(repeatedResult.Directory);
             Assert.NotEqual(result.Directory, repeatedResult.Directory);
             Assert.True(File.Exists(Path.Combine(result.Directory, "capture.png")));
@@ -243,7 +245,7 @@ public class ScanDiagnosticStoreTests
 
     private static JObject ReadSessionIndex(ScanDiagnosticExportResult export)
     {
-        Assert.True(export.Succeeded, export.Error);
+        Assert.True(export.Succeeded, export.Error?.ToString());
         Assert.NotNull(export.Directory);
         return JObject.Parse(File.ReadAllText(Path.Combine(export.Directory, "scan-session.json")));
     }
