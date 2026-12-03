@@ -202,8 +202,8 @@
     {
         if (ScanOrchestrator.IsRecordingScanDiagnosticSession)
             ScanOrchestrator.StopScanDiagnosticSession();
-        else
-            ScanOrchestrator.StartScanDiagnosticSession();
+        else if (!ScanOrchestrator.StartScanDiagnosticSession())
+            Snackbar.Add(Localizer["ExportBeforeStartingNewScanSession"], Severity.Warning);
     }
 
     private async Task ExportScanDiagnosticsAsync()
@@ -223,10 +223,14 @@
                 return;
             }
 
-            string message = result.Error is null
-                ? Localizer["NoScanDiagnostics"]
-                : string.Format(Localizer["ScanDiagnosticsExportFailed"], result.Error);
-            Snackbar.Add(message, Severity.Error);
+            string messageKey = result.Error switch
+            {
+                ScanDiagnosticExportError.Unavailable => "ScanDiagnosticsUnavailable",
+                ScanDiagnosticExportError.InProgress => "ScanDiagnosticsExportInProgress",
+                ScanDiagnosticExportError.WriteFailed => "ScanDiagnosticsExportFailed",
+                _ => "NoScanDiagnostics",
+            };
+            Snackbar.Add(Localizer[messageKey], Severity.Error);
         }
         finally
         {
