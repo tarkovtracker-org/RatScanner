@@ -263,7 +263,8 @@ jobs:
             'Report major issues through [this repository](https://github.com/tarkovtracker-org/RatScanner/issues) or ask for help on [Discord](https://discord.gg/M8nBgA2sT6).'
           )
           Set-Content -LiteralPath release-notes.md -Value $lines -Encoding utf8NoBOM
-      - name: Publish Release
+      - name: Stage release and upload package
+        id: draft
         # Pin must match an org selected-actions allowlist entry for softprops/action-gh-release.
         # v3.x is the Node 24 runtime line (v2.x targets the deprecated Node 20 runtime).
         # The testing channel is opt-in and hidden from /releases/latest. The latest channel
@@ -273,10 +274,43 @@ jobs:
           tag_name: ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
           files: release-artifact/RatScanner.zip
-          draft: false
+          draft: true
           prerelease: ${{ inputs.channel == 'testing' }}
-          make_latest: ${{ inputs.channel == 'latest' }}
+          make_latest: false
+          fail_on_unmatched_files: true
+          overwrite_files: false
           name: RatScanner ${{ steps.release.outputs.tag }}
           body_path: release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify and publish draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          TAG: ${{ steps.release.outputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          if ($env:RELEASE_ID -notmatch '^[0-9]+$') {
+            throw 'The release action did not return a draft ID.'
+          }
+
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $draft = gh api $endpoint | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve the release draft.' }
+          $isTesting = $env:CHANNEL -ceq 'testing'
+          if ($draft.draft -ne $true -or $draft.tag_name -cne $env:TAG -or
+              $draft.target_commitish -cne $env:GITHUB_SHA -or $draft.prerelease -ne $isTesting) {
+            throw 'The release draft does not match the requested tag, commit, and channel.'
+          }
+
+          $archive = Get-Item -LiteralPath 'release-artifact/RatScanner.zip'
+          $digest = 'sha256:' + (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $assets = @($draft.assets | Where-Object { $_.name -ceq $archive.Name })
+          if ($assets.Count -ne 1 -or $assets[0].state -cne 'uploaded' -or
+              $assets[0].size -ne $archive.Length -or $assets[0].digest -cne $digest) {
+            throw 'The release draft does not contain the verified RatScanner.zip asset.'
+          }
+
+          $makeLatest = (-not $isTesting).ToString().ToLowerInvariant()
+          gh api $endpoint --method PATCH --field draft=false --raw-field "make_latest=$makeLatest" --jq .html_url
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish the verified release draft.' }
