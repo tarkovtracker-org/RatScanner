@@ -385,6 +385,9 @@ public sealed class RatScannerMain
             () =>
             {
                 Config.LogDebug = RatConfig.LogDebug;
+                // Live scans export their captures on demand. Intermediate PNGs would write to disk
+                // during the scan even when the debug setting is only needed for text and timings.
+                Config.LogDebugImages = false;
                 Config.Path.LogFile = "RatEyeLog.txt";
                 Config.Path.TesseractLibSearchPath = AppDomain.CurrentDomain.BaseDirectory;
                 Database database = RatStashDatabaseFromTarkovDev(out hasItems, out itemSignature);
