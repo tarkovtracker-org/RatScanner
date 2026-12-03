@@ -77,7 +77,7 @@ Workflows:
 
 The build job (Windows, .NET 10.x, `contents: read`) runs agent-doc and RatScannerData validator tests → Markdown and C# formatting → restore/build/test Release → .NET/npm vulnerability audits → publish single-file → validate LICENSE + the pinned Data release → zip → verify the packaged zip against the pinned contract → upload `RatScanner.zip` as an immutable workflow artifact.
 
-The release workflow does **not** rebuild. It resolves `<Version>` from the selected `master` commit, requires a successful push-triggered Build run for that exact commit, and downloads that run's `RatScanner.zip` with GitHub's artifact digest verification enabled. It then validates the zip, refuses to overwrite an existing tag or draft/published release, and auto-creates the tag. Only the Release workflow receives `actions: read` and `contents: write`; PR and branch-push builds remain read-only.
+The release workflow does **not** rebuild. It resolves `<Version>` from the selected `master` commit, requires a successful push-triggered Build run for that exact commit, and downloads that run's `RatScanner.zip` with GitHub's artifact digest verification enabled. It validates the ZIP and refuses to overwrite an existing tag or release. It then stages an unpublished draft, uploads the ZIP, and verifies the uploaded asset's name, size, and SHA-256 before publishing the draft. The draft stays unpublished if the upload or verification fails. Only the Release workflow receives `actions: read` and `contents: write`; PR and branch-push builds remain read-only.
 
 The manual workflow requires an explicit publishing channel:
 
