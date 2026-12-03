@@ -43,6 +43,10 @@ clock can step backwards and produce negative durations.
 The report contains no screenshots, tokens, or item data — only timings, counters,
 and machine description.
 
+RatScanner's debug logging includes text and timings. Use a scan diagnostics
+export to save images. RatEye's intermediate PNG output is disabled in the app
+so those files stay off the live scan path.
+
 In **Settings → Advanced**, select **Start scan session**, reproduce the issue,
 and choose **Export scan diagnostics** once. Export stops recording and saves a
 replay manifest and PNG for each retained capture. The session keeps the latest
