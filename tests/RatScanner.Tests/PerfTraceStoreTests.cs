@@ -110,14 +110,14 @@ public sealed class PerfTraceStoreTests : IDisposable
     [Fact]
     public void Recent_scans_are_capped_so_a_long_session_stays_bounded()
     {
-        for (int index = 0; index < 60; index++)
+        for (int index = 0; index < 100; index++)
             PerfTraceStore.CompleteScan(PerfTraceStore.BeginScan("name-scan").Sequence);
 
         IReadOnlyList<PerfTraceSnapshot> scans = PerfTraceStore.RecentScanSnapshots();
 
-        Assert.Equal(32, scans.Count);
+        Assert.Equal(64, scans.Count);
         // Oldest entries are evicted, so the newest scan is always present.
-        Assert.Equal(60, scans[^1].Sequence);
+        Assert.Equal(100, scans[^1].Sequence);
     }
 
     [Fact]

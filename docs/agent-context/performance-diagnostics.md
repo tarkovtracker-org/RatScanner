@@ -43,6 +43,15 @@ clock can step backwards and produce negative durations.
 The report contains no screenshots, tokens, or item data — only timings, counters,
 and machine description.
 
+In **Settings → Advanced**, select **Start scan session**, reproduce the issue,
+and choose **Export scan diagnostics** once. Export stops recording and saves a
+replay manifest and PNG for each retained capture. The session keeps the latest
+50 captures within a 256 MiB image budget. PNGs are encoded during export.
+`scan-session.json` records omitted captures and links traced scans to their
+sequence numbers. The performance report keeps up to 64 recent traces,
+including attempts that ended before a screenshot was taken. With no session
+started, export still saves the last capture.
+
 ## Reading a scan line
 
 ```text

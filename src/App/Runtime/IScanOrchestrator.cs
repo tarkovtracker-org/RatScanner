@@ -15,5 +15,8 @@ internal interface IScanOrchestrator : INotifyPropertyChanged
     /// </summary>
     Task RebuildEngineAsync(CancellationToken cancellationToken = default);
 
-    ScanDiagnosticExportResult ExportLastScanDiagnostics();
+    bool IsRecordingScanDiagnosticSession { get; }
+    bool StartScanDiagnosticSession();
+    void StopScanDiagnosticSession();
+    ScanDiagnosticExportResult ExportScanDiagnostics();
 }
