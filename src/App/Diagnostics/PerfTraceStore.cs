@@ -32,7 +32,7 @@ namespace RatScanner.Diagnostics;
 internal static class PerfTraceStore
 {
     /// <summary>Scan timelines kept for export. Bounded so memory stays flat in long sessions.</summary>
-    private const int RecentCapacity = 32;
+    private const int RecentCapacity = 64;
 
     /// <summary>
     /// A scan slower than this gets its full timeline written to the log even when

@@ -29,7 +29,13 @@ internal sealed class FakeScanOrchestrator : IScanOrchestrator
         return Task.CompletedTask;
     }
 
-    public ScanDiagnosticExportResult ExportLastScanDiagnostics() => default;
+    public bool IsRecordingScanDiagnosticSession => false;
+
+    public bool StartScanDiagnosticSession() => false;
+
+    public void StopScanDiagnosticSession() { }
+
+    public ScanDiagnosticExportResult ExportScanDiagnostics() => default;
 
     internal void NotifyChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
 }

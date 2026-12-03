@@ -110,6 +110,13 @@
                                     Persist="SettingsVM.SetLogDebugAsync" />
             <MudButton Variant="Variant.Outlined"
                        Size="Size.Small"
+                       OnClick="ToggleScanDiagnosticSession"
+                       Disabled="_exportingScanDiagnostics"
+                       Class="mt-3">
+                @Localizer[ScanOrchestrator.IsRecordingScanDiagnosticSession ? "StopScanDiagnosticSession" : "StartScanDiagnosticSession"]
+            </MudButton>
+            <MudButton Variant="Variant.Outlined"
+                       Size="Size.Small"
                        StartIcon="@Icons.Material.Filled.FileDownload"
                        OnClick="ExportScanDiagnosticsAsync"
                        Disabled="_exportingScanDiagnostics"
@@ -191,6 +198,14 @@
         await PersistDisplayAsync();
     }
 
+    private void ToggleScanDiagnosticSession()
+    {
+        if (ScanOrchestrator.IsRecordingScanDiagnosticSession)
+            ScanOrchestrator.StopScanDiagnosticSession();
+        else if (!ScanOrchestrator.StartScanDiagnosticSession())
+            Snackbar.Add(Localizer["ExportBeforeStartingNewScanSession"], Severity.Warning);
+    }
+
     private async Task ExportScanDiagnosticsAsync()
     {
         if (_exportingScanDiagnostics)
@@ -199,17 +214,23 @@
         _exportingScanDiagnostics = true;
         try
         {
-            ScanDiagnosticExportResult result = await Task.Run(ScanOrchestrator.ExportLastScanDiagnostics);
+            ScanDiagnosticExportResult result = await Task.Run(ScanOrchestrator.ExportScanDiagnostics);
             if (result.Succeeded)
             {
                 Snackbar.Add(string.Format(Localizer["ScanDiagnosticsExported"], result.Directory), Severity.Success);
+                if (result.DroppedCaptures > 0)
+                    Snackbar.Add(string.Format(Localizer["ScanDiagnosticCapturesOmitted"], result.DroppedCaptures), Severity.Warning);
                 return;
             }
 
-            string message = result.Error is null
-                ? Localizer["NoScanDiagnostics"]
-                : string.Format(Localizer["ScanDiagnosticsExportFailed"], result.Error);
-            Snackbar.Add(message, Severity.Error);
+            string messageKey = result.Error switch
+            {
+                ScanDiagnosticExportError.Unavailable => "ScanDiagnosticsUnavailable",
+                ScanDiagnosticExportError.InProgress => "ScanDiagnosticsExportInProgress",
+                ScanDiagnosticExportError.WriteFailed => "ScanDiagnosticsExportFailed",
+                _ => "NoScanDiagnostics",
+            };
+            Snackbar.Add(Localizer[messageKey], Severity.Error);
         }
         finally
         {

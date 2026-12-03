@@ -14,14 +14,73 @@ namespace RatScanner;
 
 internal readonly record struct ScanDiagnosticDetection(string? ItemId, string? ItemName, float Confidence);
 
-internal readonly record struct ScanDiagnosticExportResult(bool Succeeded, string? Directory, string? Error);
+internal enum ScanDiagnosticExportError
+{
+    Unavailable,
+    InProgress,
+    WriteFailed,
+}
+
+internal readonly record struct ScanDiagnosticExportResult(
+    bool Succeeded,
+    string? Directory,
+    ScanDiagnosticExportError? Error,
+    int DroppedCaptures = 0
+);
 
 internal sealed class ScanDiagnosticStore : IDisposable
 {
+    internal const int SessionCapacity = 50;
+    internal const long SessionByteLimit = 256L * 1024 * 1024;
+
     private readonly object _sync = new();
-    private Bitmap? _capture;
-    private ScanReplayManifest? _manifest;
+    private readonly Queue<CaptureEntry> _session = new();
+    private readonly int _sessionCapacity;
+    private readonly long _sessionByteLimit;
+    private CaptureEntry? _latest;
+    private DateTime? _sessionStartedAtUtc;
+    private long _sessionBytes;
+    private int _droppedCaptures;
+    private bool _collecting;
+    private bool _exporting;
     private bool _disposed;
+
+    internal ScanDiagnosticStore(int sessionCapacity = SessionCapacity, long sessionByteLimit = SessionByteLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sessionCapacity);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sessionByteLimit);
+        _sessionCapacity = sessionCapacity;
+        _sessionByteLimit = sessionByteLimit;
+    }
+
+    internal bool IsRecordingSession
+    {
+        get
+        {
+            lock (_sync)
+                return _collecting;
+        }
+    }
+
+    internal bool StartSession()
+    {
+        lock (_sync)
+        {
+            if (_disposed || _collecting || _exporting || _session.Count != 0)
+                return false;
+
+            ClearSession();
+            _sessionStartedAtUtc = DateTime.UtcNow;
+            _collecting = true;
+            return true;
+        }
+    }
+
+    internal void StopSession()
+    {
+        lock (_sync)
+            _collecting = false;
+    }
 
     internal void Record(
         string scanType,
@@ -32,7 +91,8 @@ internal sealed class ScanDiagnosticStore : IDisposable
         IReadOnlyDictionary<string, double> stageMilliseconds,
         RatEye.Config ratEyeConfig,
         GameDisplayConfiguration display,
-        string applicationVersion
+        string applicationVersion,
+        long? performanceSequence = null
     )
     {
         ArgumentNullException.ThrowIfNull(capture);
@@ -79,40 +139,71 @@ internal sealed class ScanDiagnosticStore : IDisposable
                 StageMilliseconds = new Dictionary<string, double>(stageMilliseconds),
             },
         };
-        Bitmap clonedCapture = new(capture);
-
-        try
+        CaptureEntry entry = new(new Bitmap(capture), manifest, performanceSequence);
+        lock (_sync)
         {
-            lock (_sync)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                _capture?.Dispose();
-                _capture = clonedCapture;
-                _manifest = manifest;
-            }
+            if (_disposed)
+                entry.Release();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _latest?.Release();
+            _latest = entry;
+            if (_collecting)
+                Remember(entry);
         }
-        catch
+    }
+
+    private void Remember(CaptureEntry entry)
+    {
+        if (entry.Bytes > _sessionByteLimit)
         {
-            clonedCapture.Dispose();
-            throw;
+            _droppedCaptures++;
+            return;
+        }
+
+        _session.Enqueue(entry);
+        entry.Retain();
+        _sessionBytes += entry.Bytes;
+        while (_session.Count > _sessionCapacity || _sessionBytes > _sessionByteLimit)
+        {
+            CaptureEntry oldest = _session.Dequeue();
+            _sessionBytes -= oldest.Bytes;
+            oldest.Release();
+            _droppedCaptures++;
         }
     }
 
     internal ScanDiagnosticExportResult Export()
     {
-        Bitmap capture;
-        ScanReplayManifest manifest;
+        CaptureEntry[] captures;
+        DateTime? startedAtUtc;
+        int droppedCaptures;
         lock (_sync)
         {
             if (_disposed)
-                return new(false, null, "Diagnostic storage is no longer available.");
-            if (_capture is null || _manifest is null)
-                return new(false, null, null);
+                return new(false, null, ScanDiagnosticExportError.Unavailable);
+            if (_exporting)
+                return new(false, null, ScanDiagnosticExportError.InProgress);
 
-            capture = new Bitmap(_capture);
-            manifest = _manifest;
+            startedAtUtc = _sessionStartedAtUtc;
+            droppedCaptures = _droppedCaptures;
+            _collecting = false;
+            if (startedAtUtc.HasValue)
+                captures = _session.ToArray();
+            else
+                captures = _latest is null ? [] : [_latest];
+            if (captures.Length == 0)
+            {
+                ClearSession();
+                return new(false, null, null);
+            }
+
+            _exporting = true;
+            foreach (CaptureEntry entry in captures)
+                entry.Retain();
         }
 
+        bool succeeded = false;
+        string? stagingDirectory = null;
         try
         {
             string directory = Path.Combine(
@@ -120,25 +211,12 @@ internal sealed class ScanDiagnosticStore : IDisposable
                 "ScanDiagnostics",
                 $"{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}"
             );
-            Directory.CreateDirectory(directory);
-            capture.Save(Path.Combine(directory, manifest.ImageFile), ImageFormat.Png);
-
-            JsonSerializerSettings serializerSettings = new()
-            {
-                ContractResolver = new CamelCasePropertyNamesContractResolver(),
-                Formatting = Formatting.Indented,
-            };
-            File.WriteAllText(
-                Path.Combine(directory, "scan.ratdiag.json"),
-                JsonConvert.SerializeObject(manifest, serializerSettings)
-            );
-
-            // Ship the performance report alongside the capture. A user attaching one
-            // export should give a maintainer both "what did it see" and "why was it
-            // slow" without needing a local reproduction.
+            stagingDirectory = directory + ".partial";
+            Directory.CreateDirectory(stagingDirectory);
+            // Snapshot the timings before encoding any capture files.
             try
             {
-                PerfReportBuilder.WriteTo(directory, PerfReportBuilder.Build());
+                PerfReportBuilder.WriteTo(stagingDirectory, PerfReportBuilder.Build());
             }
             catch (Exception exception)
             {
@@ -150,17 +228,81 @@ internal sealed class ScanDiagnosticStore : IDisposable
                 );
             }
 
-            return new(true, directory, null);
+            JsonSerializerSettings serializerSettings = new()
+            {
+                ContractResolver = new CamelCasePropertyNamesContractResolver(),
+                Formatting = Formatting.Indented,
+            };
+            var index = new List<ExportedCapture>(captures.Length);
+            for (int i = 0; i < captures.Length; i++)
+            {
+                CaptureEntry entry = captures[i];
+                // Keep the latest scan available at the original location for existing replays.
+                string relativePath =
+                    i == captures.Length - 1 ? "scan.ratdiag.json" : $"scans/{i + 1:000}/scan.ratdiag.json";
+                string manifestPath = Path.Combine(stagingDirectory, relativePath);
+                string captureDirectory = Path.GetDirectoryName(manifestPath)!;
+                Directory.CreateDirectory(captureDirectory);
+                entry.Image.Save(Path.Combine(captureDirectory, entry.Manifest.ImageFile), ImageFormat.Png);
+                File.WriteAllText(manifestPath, JsonConvert.SerializeObject(entry.Manifest, serializerSettings));
+                index.Add(new(entry.Manifest.Id, relativePath, entry.PerformanceSequence));
+            }
+            if (startedAtUtc.HasValue)
+                File.WriteAllText(
+                    Path.Combine(stagingDirectory, "scan-session.json"),
+                    JsonConvert.SerializeObject(
+                        new
+                        {
+                            schemaVersion = 1,
+                            startedAtUtc,
+                            droppedCaptures,
+                            captures = index,
+                        },
+                        serializerSettings
+                    )
+                );
+
+            Directory.Move(stagingDirectory, directory);
+            succeeded = true;
+            return new(true, directory, null, droppedCaptures);
         }
         catch (Exception exception)
         {
             Logger.LogWarning("Unable to export scan diagnostics.", exception);
-            return new(false, null, exception.Message);
+            if (stagingDirectory is not null)
+            {
+                try
+                {
+                    if (Directory.Exists(stagingDirectory))
+                        Directory.Delete(stagingDirectory, recursive: true);
+                }
+                catch (Exception cleanupException)
+                {
+                    Logger.LogWarning("Unable to remove an incomplete scan diagnostics export.", cleanupException);
+                }
+            }
+            return new(false, null, ScanDiagnosticExportError.WriteFailed);
         }
         finally
         {
-            capture.Dispose();
+            lock (_sync)
+            {
+                if (succeeded && startedAtUtc.HasValue)
+                    ClearSession();
+                foreach (CaptureEntry entry in captures)
+                    entry.Release();
+                _exporting = false;
+            }
         }
+    }
+
+    private void ClearSession()
+    {
+        while (_session.TryDequeue(out CaptureEntry? entry))
+            entry.Release();
+        _sessionBytes = 0;
+        _sessionStartedAtUtc = null;
+        _droppedCaptures = 0;
     }
 
     public void Dispose()
@@ -169,10 +311,33 @@ internal sealed class ScanDiagnosticStore : IDisposable
         {
             if (_disposed)
                 return;
-            _capture?.Dispose();
-            _capture = null;
-            _manifest = null;
+            ClearSession();
+            _latest?.Release();
+            _latest = null;
+            _collecting = false;
             _disposed = true;
+        }
+    }
+
+    private sealed record ExportedCapture(string Id, string Manifest, long? PerformanceSequence);
+
+    // Queue, latest scan, and an in-flight export can share one bitmap. References are owned
+    // under the store lock so exporting does not block scans while PNG files are written.
+    private sealed class CaptureEntry(Bitmap image, ScanReplayManifest manifest, long? performanceSequence)
+    {
+        private int _references = 1;
+
+        internal Bitmap Image { get; } = image;
+        internal ScanReplayManifest Manifest { get; } = manifest;
+        internal long? PerformanceSequence { get; } = performanceSequence;
+        internal long Bytes { get; } = (long)image.Width * image.Height * 4;
+
+        internal void Retain() => _references++;
+
+        internal void Release()
+        {
+            if (--_references == 0)
+                Image.Dispose();
         }
     }
 }

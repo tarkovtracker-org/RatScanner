@@ -783,7 +783,8 @@ public sealed class RatScannerMain
                     inspection.Timings.Snapshot(),
                     RatEyeEngine.Config,
                     RatConfig.GameDisplayConfiguration,
-                    RatConfig.VersionDisplay
+                    RatConfig.VersionDisplay,
+                    trace.Sequence
                 );
 
             if (!inspection.ContainsMarker || detectedItem == null)
@@ -998,7 +999,8 @@ public sealed class RatScannerMain
                     stageMilliseconds,
                     RatEyeEngine.Config,
                     RatConfig.GameDisplayConfiguration,
-                    RatConfig.VersionDisplay
+                    RatConfig.VersionDisplay,
+                    trace.Sequence
                 );
 
             if (detectedItem == null || icon!.DetectionConfidence < RatConfig.IconScan.MinAcceptConfidence)
@@ -1055,9 +1057,15 @@ public sealed class RatScannerMain
         Logger.LogDebug("IconScan: EXIT (lock released)");
     }
 
-    internal ScanDiagnosticExportResult ExportLastScanDiagnostics() => _scanDiagnostics.Export();
+    internal ScanDiagnosticExportResult ExportScanDiagnostics() => _scanDiagnostics.Export();
 
-    ScanDiagnosticExportResult IScanOrchestrator.ExportLastScanDiagnostics() => ExportLastScanDiagnostics();
+    bool IScanOrchestrator.IsRecordingScanDiagnosticSession => _scanDiagnostics.IsRecordingSession;
+
+    bool IScanOrchestrator.StartScanDiagnosticSession() => _scanDiagnostics.StartSession();
+
+    void IScanOrchestrator.StopScanDiagnosticSession() => _scanDiagnostics.StopSession();
+
+    ScanDiagnosticExportResult IScanOrchestrator.ExportScanDiagnostics() => ExportScanDiagnostics();
 
     void IHotkeyRegistrar.RegisterHotkeys() => HotkeyManager.RegisterHotkeys();
 
