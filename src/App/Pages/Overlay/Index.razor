@@ -151,11 +151,12 @@
 
     private async void PropertyChangeHandler(object? sender, EventArgs e)
     {
+        var scan = MenuVM.LastItemScan;
         double notifiedAtMs = RatScanner.Diagnostics.PerfTrace.MonotonicMs();
         await InvokeAsync(() =>
         {
-            var scan = MenuVM.LastItemScan;
-            if (scan.PerfSequence != 0 && scan != _pendingPerfScan && scan is not ItemIconScan { IsCurrentRequest: false })
+            if (scan == MenuVM.LastItemScan && scan.PerfSequence != 0 && scan != _pendingPerfScan
+                && scan is not ItemIconScan { IsCurrentRequest: false })
             {
                 _pendingPerfScan = scan;
                 _pendingPerfStartedAtMs = notifiedAtMs;
