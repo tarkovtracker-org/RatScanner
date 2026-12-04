@@ -2,6 +2,7 @@
 @using RatScanner.Scan
 @using RatScanner.Runtime
 @using System.Globalization
+@using System.Threading
 @inject MenuVM MenuVM
 @inject ITrackerService TrackerService
 @inject RatScanner.VirtualScreenOffset VirtualScreenOffset
@@ -118,6 +119,7 @@
     // the scan timeline records how long the tooltip actually took to become visible.
     private ItemScan? _pendingPerfScan;
     private double _pendingPerfStartedAtMs;
+    private int _iconRefreshPending;
     private string GetIconURL(ItemIconScan itemScan) =>
         RatScanner.Presentation.ItemIconResolver.Resolve(
             itemScan.IconPath,
@@ -127,12 +129,25 @@
     protected override void OnInitialized()
     {
         MenuVM.PropertyChanged += PropertyChangeHandler;
+        MenuVM.ItemScans.IconTooltipsInvalidated += IconTooltipsInvalidated;
         VirtualScreenOffset.Changed += VirtualScreenChanged;
     }
 
     // The overlay window may be re-sized (new origin or DPI) after this page already
     // rendered the tooltip; re-render so positions use the current mapping.
     private void VirtualScreenChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void IconTooltipsInvalidated()
+    {
+        if (Interlocked.Exchange(ref _iconRefreshPending, 1) != 0)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            Interlocked.Exchange(ref _iconRefreshPending, 0);
+            StateHasChanged();
+        });
+    }
 
     private async void PropertyChangeHandler(object? sender, EventArgs e)
     {
@@ -182,6 +197,7 @@
     public void Dispose()
     {
         MenuVM.PropertyChanged -= PropertyChangeHandler;
+        MenuVM.ItemScans.IconTooltipsInvalidated -= IconTooltipsInvalidated;
         VirtualScreenOffset.Changed -= VirtualScreenChanged;
     }
 }

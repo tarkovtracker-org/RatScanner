@@ -139,7 +139,8 @@ public sealed class RatScannerMain
         _iconScans = new(
             RatConfig.NameScan.CooldownMs,
             IconScan,
-            () => PerfTraceStore.Increment("scan.icon_pending_replaced")
+            () => PerfTraceStore.Increment("scan.icon_pending_replaced"),
+            requestChanged: ItemScans.InvalidateIconTooltips
         );
         _rebuildCoordinator = new RebuildCoordinator(RebuildEngineCoreAsync);
         _scanRefreshTimer = new Timer(RefreshOverlay, null, Timeout.Infinite, Timeout.Infinite);

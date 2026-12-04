@@ -9,13 +9,17 @@ namespace RatScanner.Scan;
 internal sealed class LatestIconScanScheduler(
     int cooldownMs,
     Action<LatestIconScanScheduler.Request> scan,
-    Action pendingReplaced
+    Action pendingReplaced,
+    TimeProvider? timeProvider = null,
+    Action? requestChanged = null
 ) : IDisposable
 {
     private readonly object _sync = new();
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+    private readonly TimeSpan _cooldown = TimeSpan.FromMilliseconds(cooldownMs);
     private Request? _pending;
     private long _latestSequence;
-    private long _nextStartMs;
+    private long? _lastStart;
     private bool _running;
     private bool _disposed;
 
@@ -39,6 +43,7 @@ internal sealed class LatestIconScanScheduler(
 
         if (replaced)
             pendingReplaced();
+        requestChanged?.Invoke();
     }
 
     private async Task DrainAsync()
@@ -46,7 +51,7 @@ internal sealed class LatestIconScanScheduler(
         while (true)
         {
             Request? request = null;
-            int delayMs;
+            TimeSpan delay;
             lock (_sync)
             {
                 if (_pending is null)
@@ -55,19 +60,20 @@ internal sealed class LatestIconScanScheduler(
                     return;
                 }
 
-                long now = Environment.TickCount64;
-                delayMs = (int)Math.Max(0, _nextStartMs - now);
-                if (delayMs == 0)
+                long now = _clock.GetTimestamp();
+                delay = _lastStart is long last ? _cooldown - _clock.GetElapsedTime(last, now) : TimeSpan.Zero;
+                if (delay <= TimeSpan.Zero)
                 {
                     request = _pending;
                     _pending = null;
-                    _nextStartMs = now + cooldownMs;
+                    _lastStart = now;
                 }
             }
 
             if (request is null)
             {
-                await Task.Delay(delayMs).ConfigureAwait(false);
+                await Task.Delay(delay < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : delay, _clock)
+                    .ConfigureAwait(false);
                 continue;
             }
 
