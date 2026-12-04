@@ -103,7 +103,7 @@ public sealed class RatScannerMain
     /// </summary>
     private readonly ScanThrottle _nameScanThrottle = new(RatConfig.NameScan.CooldownMs);
 
-    private readonly ScanThrottle _iconScanThrottle = new(RatConfig.NameScan.CooldownMs);
+    private readonly LatestIconScanScheduler _iconScans;
 
     private readonly RebuildCoordinator _rebuildCoordinator;
     private readonly EngineLifecycleGate<RatEyeEngine> _engineLifecycle = new();
@@ -136,6 +136,11 @@ public sealed class RatScannerMain
         using PerfTrace.PerfScope constructorScope = startup.Measure("startup.ratscanner_main_ctor");
 
         _instance = this;
+        _iconScans = new(
+            RatConfig.NameScan.CooldownMs,
+            IconScan,
+            () => PerfTraceStore.Increment("scan.icon_pending_replaced")
+        );
         _rebuildCoordinator = new RebuildCoordinator(RebuildEngineCoreAsync);
         _scanRefreshTimer = new Timer(RefreshOverlay, null, Timeout.Infinite, Timeout.Infinite);
         ItemScans.Changed += OnItemScansChanged;
@@ -922,28 +927,17 @@ public sealed class RatScannerMain
         }
     }
 
-    /// <summary>
-    /// Perform a icon scan at the given position
-    /// </summary>
-    /// <param name="position">Position on the screen at which to perform the scan</param>
-    /// <param name="hookObservedAtMs">
-    /// Monotonic timestamp captured in the input hook, used to measure how long the
-    /// click waited before scan work began. Zero when the caller is not a hotkey.
-    /// </param>
-    /// <returns><see langword="true"/> if a item was scanned successfully</returns>
-    internal void IconScan(Vector2 position, double hookObservedAtMs = 0)
-    {
-        if (!_iconScanThrottle.TryAcquire(Environment.TickCount64))
-        {
-            PerfTraceStore.Increment("scan.throttled");
-            Logger.LogDebug("IconScan: skipped (scan cooldown active)");
-            return;
-        }
+    internal void QueueIconScan(Vector2 position, double hookObservedAtMs) =>
+        _iconScans.Submit(position, hookObservedAtMs);
 
+    private void IconScan(LatestIconScanScheduler.Request request)
+    {
+        Vector2 position = request.Position;
         using IDisposable foregroundScan = _scanWarmupGate.EnterForeground();
         PerfTrace trace = PerfTraceStore.BeginScan("icon-scan");
-        if (hookObservedAtMs > 0)
-            trace.RecordAt("hook.dispatch", 0, PerfTrace.MonotonicMs() - hookObservedAtMs);
+        if (request.HookObservedAtMs > 0)
+            trace.RecordAt("hook.dispatch", 0, request.SubmittedAtMs - request.HookObservedAtMs);
+        trace.RecordAt("scan.worker_wait", 0, PerfTrace.MonotonicMs() - request.SubmittedAtMs);
 
         Logger.LogDebug($"IconScan: ENTER pos={position} _ratEyeReady={_ratEyeReady} _disposed={_disposed}");
         // Set once a tooltip is on its way: from then on the overlay and main window
@@ -959,6 +953,8 @@ public sealed class RatScannerMain
             using (trace.Measure("scan.lock_wait"))
                 Monitor.Enter(IconScanLock, ref lockTaken);
 
+            if (WasSuperseded())
+                return;
             Logger.LogDebug("IconScan: IconScanLock acquired");
             if (_disposed || !_ratEyeReady)
             {
@@ -1006,6 +1002,9 @@ public sealed class RatScannerMain
                     trace.Sequence
                 );
 
+            if (WasSuperseded())
+                return;
+
             if (detectedItem == null || icon!.DetectionConfidence < RatConfig.IconScan.MinAcceptConfidence)
             {
                 if (icon?.Item != null)
@@ -1035,8 +1034,11 @@ public sealed class RatScannerMain
             ItemIconScan tempIconScan = new(icon, toolTipPosition, RatConfig.ToolTip.Duration)
             {
                 PerfSequence = trace.Sequence,
+                Request = request,
             };
 
+            if (WasSuperseded())
+                return;
             trace.Note("outcome", "ok");
             awaitingUiReport = true;
             // Enqueue raises PropertyChanged synchronously, so this span covers the
@@ -1058,6 +1060,16 @@ public sealed class RatScannerMain
                 PerfTraceStore.CompleteScan(trace.Sequence);
         }
         Logger.LogDebug("IconScan: EXIT (lock released)");
+
+        bool WasSuperseded()
+        {
+            if (request.IsCurrent)
+                return false;
+
+            trace.Note("outcome", "superseded");
+            PerfTraceStore.Increment("scan.icon_result_superseded");
+            return true;
+        }
     }
 
     internal ScanDiagnosticExportResult ExportScanDiagnostics() => _scanDiagnostics.Export();
@@ -1264,6 +1276,7 @@ public sealed class RatScannerMain
             if (_disposed)
                 return;
             _disposed = true;
+            _iconScans.Dispose();
             _engineLifecycle.Stop(() =>
             {
                 lock (NameScanLock)

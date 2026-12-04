@@ -109,8 +109,15 @@ ones:
 | `engine.rebuild_on_scan_path` | Engine rebuilds that happened inside a scan |
 | `engine.rebuild_skipped_unchanged_items` | Catalog refreshes that kept the engine because scan-relevant item fields were unchanged (price-only refresh) |
 | `engine.icon_warmup_ms` | Last background icon-template warm-up duration after an engine publish |
-| `scan.throttled` | Scans dropped by the cooldown (name and icon scans have separate cooldowns) |
+| `scan.throttled` | Name scans dropped by the cooldown |
+| `scan.icon_pending_replaced` | Pending icon requests replaced by a newer click before scanning |
+| `scan.icon_result_superseded` | In-flight icon requests superseded before they could publish a result |
 | `scan.name_skipped_cursor_hidden` | Name-scan clicks skipped because the system cursor was hidden (in raid); `NameScan.SkipWhenCursorHidden` in `config.cfg` turns this off |
+
+For icon scans, add `hook.dispatch` and `scan.worker_wait` to the first
+`overlay.visible` stage's end offset for click-to-overlay latency. The trace
+starts when the worker is ready to scan. A pending click replaced before that
+worker starts has no capture or scan trace.
 
 ## Adding a stage
 

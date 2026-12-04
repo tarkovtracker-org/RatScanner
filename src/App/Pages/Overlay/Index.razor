@@ -15,7 +15,7 @@
     @foreach (var itemScan in MenuVM.ItemScans)
     {
         var item = itemScan.Item;
-        @if (itemScan != null
+        @if (itemScan is not ItemIconScan { IsCurrentRequest: false }
        && itemScan.GetToolTipPosition() != null
        && itemScan.DissapearAt > DateTimeOffset.Now.ToUnixTimeMilliseconds())
         {
@@ -116,7 +116,7 @@
     // Perf sequence of the scan whose tooltip this render is showing, plus when the
     // notification arrived. Set on PropertyChanged, consumed after the next paint so
     // the scan timeline records how long the tooltip actually took to become visible.
-    private long _pendingPerfSequence;
+    private ItemScan? _pendingPerfScan;
     private double _pendingPerfStartedAtMs;
     private string GetIconURL(ItemIconScan itemScan) =>
         RatScanner.Presentation.ItemIconResolver.Resolve(
@@ -136,34 +136,39 @@
 
     private async void PropertyChangeHandler(object? sender, EventArgs e)
     {
-        long sequence = MenuVM.LastItemScan.PerfSequence;
-        if (sequence != 0 && sequence != _pendingPerfSequence)
+        double notifiedAtMs = RatScanner.Diagnostics.PerfTrace.MonotonicMs();
+        await InvokeAsync(() =>
         {
-            _pendingPerfSequence = sequence;
-            _pendingPerfStartedAtMs = RatScanner.Diagnostics.PerfTrace.MonotonicMs();
-        }
-        await InvokeAsync(() => StateHasChanged());
+            var scan = MenuVM.LastItemScan;
+            if (scan.PerfSequence != 0 && scan != _pendingPerfScan && scan is not ItemIconScan { IsCurrentRequest: false })
+            {
+                _pendingPerfScan = scan;
+                _pendingPerfStartedAtMs = notifiedAtMs;
+            }
+            StateHasChanged();
+        });
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        long sequence = _pendingPerfSequence;
-        if (sequence == 0)
+        var scan = _pendingPerfScan;
+        double startedAtMs = _pendingPerfStartedAtMs;
+        _pendingPerfScan = null;
+        if (scan is null or ItemIconScan { IsCurrentRequest: false })
             return;
 
-        double startedAtMs = _pendingPerfStartedAtMs;
-        _pendingPerfSequence = 0;
-
         RatScanner.Diagnostics.PerfTraceStore.RecordScanStage(
-            sequence,
+            scan.PerfSequence,
             "overlay.blazor_render",
             RatScanner.Diagnostics.PerfTrace.MonotonicMs() - startedAtMs);
 
         try
         {
             await JSRuntime.InvokeAsync<double>("RatScannerPerf.awaitFrame");
+            if (scan is ItemIconScan { IsCurrentRequest: false })
+                return;
             RatScanner.Diagnostics.PerfTraceStore.RecordScanStage(
-                sequence,
+                scan.PerfSequence,
                 "overlay.visible",
                 RatScanner.Diagnostics.PerfTrace.MonotonicMs() - startedAtMs);
         }
