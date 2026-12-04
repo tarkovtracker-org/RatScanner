@@ -20,6 +20,9 @@ public class ItemQueue : IEnumerable<ItemScan>
     private bool isDrainingNotifications;
     public event EventHandler? Changed;
     internal event Action<IReadOnlyList<ItemScan>>? ItemsEnqueued;
+    internal event Action? IconTooltipsInvalidated;
+
+    internal void InvalidateIconTooltips() => IconTooltipsInvalidated?.Invoke();
 
     protected virtual void OnChanged()
     {

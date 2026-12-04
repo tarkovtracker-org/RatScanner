@@ -70,7 +70,8 @@ internal sealed class HotkeyManager : IDisposable
             IconScan.Hotkey,
             OnIconScanHotkey,
             enabled: IconScan.Enable,
-            suppressHotkey: false
+            suppressHotkey: false,
+            enqueueOnHookThread: true
         );
         Hotkey nameScanHotkey = new(null, new[] { MouseButton.Left });
         NameScanHotkey = new ActiveHotkey(
@@ -199,11 +200,6 @@ internal sealed class HotkeyManager : IDisposable
 
     private void OnIconScanHotkey(object? sender, KeyUpEventArgs e)
     {
-        Wrap(() =>
-        {
-            Logger.LogDebug("OnIconScanHotkey: ENTER");
-            _owner.IconScan(e.CursorPosition, e.HookObservedAtMs);
-            Logger.LogDebug("OnIconScanHotkey: EXIT");
-        });
+        _owner.QueueIconScan(e.CursorPosition, e.HookObservedAtMs);
     }
 }

@@ -14,6 +14,10 @@ public class ItemIconScan : ItemScan
 
     public Vector2 ItemSize { get; set; }
 
+    internal LatestIconScanScheduler.Request? Request { get; init; }
+
+    internal bool IsCurrentRequest => Request?.IsCurrent ?? true;
+
     private Vector2 _toolTipPosition;
 
     public ItemIconScan(Icon icon, Vector2 toolTipPosition, int duration)
