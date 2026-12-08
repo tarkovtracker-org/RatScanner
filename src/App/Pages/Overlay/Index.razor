@@ -149,20 +149,34 @@
         });
     }
 
-    private async void PropertyChangeHandler(object? sender, EventArgs e)
+    private async void PropertyChangeHandler(object? sender, EventArgs e) =>
+        await InvokeAsync(CaptureScanNotification(
+            () => MenuVM.LastItemScan,
+            RatScanner.Diagnostics.PerfTrace.MonotonicMs,
+            RecordScanNotification));
+
+    internal static Action CaptureScanNotification(
+        Func<ItemScan> latestScan,
+        Func<double> monotonicMs,
+        Action<ItemScan?, double> notify)
     {
-        var scan = MenuVM.LastItemScan;
-        double notifiedAtMs = RatScanner.Diagnostics.PerfTrace.MonotonicMs();
-        await InvokeAsync(() =>
+        var scan = latestScan();
+        double notifiedAtMs = monotonicMs();
+        return () => notify(
+            scan == latestScan() && scan.PerfSequence != 0 && scan is not ItemIconScan { IsCurrentRequest: false }
+                ? scan
+                : null,
+            notifiedAtMs);
+    }
+
+    private void RecordScanNotification(ItemScan? scan, double notifiedAtMs)
+    {
+        if (scan != null && scan != _pendingPerfScan)
         {
-            if (scan == MenuVM.LastItemScan && scan.PerfSequence != 0 && scan != _pendingPerfScan
-                && scan is not ItemIconScan { IsCurrentRequest: false })
-            {
-                _pendingPerfScan = scan;
-                _pendingPerfStartedAtMs = notifiedAtMs;
-            }
-            StateHasChanged();
-        });
+            _pendingPerfScan = scan;
+            _pendingPerfStartedAtMs = notifiedAtMs;
+        }
+        StateHasChanged();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
