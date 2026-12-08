@@ -25,7 +25,7 @@ The App owns capture, hotkeys, mapping to tarkov.dev catalog models, and UI. The
 
 `EngineLifecycleGate` serializes engine construction and owns the publication/stop race. Shutdown marks publication stopped and disposes the currently published engine without waiting for a synchronous build already in progress. If that build later completes, its replacement is disposed instead of being published. This keeps shutdown prompt without requiring RatEye to depend on App lifetime concerns or claiming that a running constructor can be cancelled.
 
-Scan entrypoints (`NameScan`, `IconScan`, `NameScanScreen`) call `RatEyeEngine.NewInspection` / inventory icon processing, then wrap results in `ItemNameScan` / `ItemIconScan`. `NameScan` and `IconScan` are rate-limited by a shared `ScanThrottle` (`RatConfig.NameScan.CooldownMs`, default 300 ms and loaded once at startup) using a monotonic clock, so hotkey spam or wall-clock corrections cannot disrupt the OCR pipeline and overlay compositor; `NameScanScreen` is exempt because it is opt-in and already debounced by the 500 ms auto-scan click window.
+Scan entrypoints (`NameScan`, `IconScan`, `NameScanScreen`) call `RatEyeEngine.NewInspection` or inventory icon processing, then wrap results in `ItemNameScan` or `ItemIconScan`. `NameScan` uses `ScanThrottle`. The icon hotkey submits the cursor position directly to a single worker with at most one pending click. A newer click replaces the pending click, invalidates earlier results and schedules an overlay refresh. Both paths use `RatConfig.NameScan.CooldownMs` (default 300 ms) as independent monotonic rate limits. `NameScanScreen` uses the separate 500 ms auto-scan click window.
 
 Lock order (App): name scan (0) then icon scan (1).
 

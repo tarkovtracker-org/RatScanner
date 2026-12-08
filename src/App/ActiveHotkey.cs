@@ -9,6 +9,7 @@ internal class ActiveHotkey : Hotkey, IDisposable
 {
     private event UserActivityHelper.KeyUpEventHandler? HotkeyPressedEventHandler;
     private Func<KeyUpEventArgs, bool>? _canHandle;
+    private readonly bool _enqueueOnHookThread;
 
     /// <summary>
     /// <see langword="true"/> if the hotkey should not be forwarded down
@@ -25,11 +26,13 @@ internal class ActiveHotkey : Hotkey, IDisposable
         UserActivityHelper.KeyUpEventHandler hotkeyPressedEventHandler,
         bool enabled = true,
         bool suppressHotkey = false,
-        Func<KeyUpEventArgs, bool>? canHandle = null
+        Func<KeyUpEventArgs, bool>? canHandle = null,
+        bool enqueueOnHookThread = false
     )
         : base(hotkey.KeyboardKeys, hotkey.MouseButtons)
     {
         HotkeyPressedEventHandler += hotkeyPressedEventHandler;
+        _enqueueOnHookThread = enqueueOnHookThread;
         Initialize(enabled, suppressHotkey, canHandle);
     }
 
@@ -109,6 +112,12 @@ internal class ActiveHotkey : Hotkey, IDisposable
                 Logger.LogDebug("Pressed: " + ToString());
             }
             e.Handled |= SuppressHotkey;
+            // Only handlers that enqueue bounded work may run on the input hook.
+            if (_enqueueOnHookThread)
+            {
+                HotkeyPressedEventHandler(sender, e);
+                return;
+            }
             if (RatConfig.LogDebug)
             {
                 Logger.LogDebug($"ActiveHotkey.OnKeyUp: firing handler via Task.Run, Handled={e.Handled}");
