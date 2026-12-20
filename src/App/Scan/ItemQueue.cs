@@ -51,6 +51,14 @@ public class ItemQueue : IEnumerable<ItemScan>
     public void EnqueueRange<T>(List<T> items)
         where T : ItemScan => TryEnqueueScans(0, items);
 
+    internal bool TryPublishNameScan(KeyUpEventArgs input, ItemScan item) => TryEnqueueScans(input.InputOrder, [item]);
+
+    internal bool TryPublishScreenScan(KeyUpEventArgs input, IReadOnlyList<ItemScan> items) =>
+        TryEnqueueScans(input.InputOrder, items);
+
+    internal bool TryPublishIconScan(LatestIconScanScheduler.Request request, ItemScan item) =>
+        request.IsCurrent && TryEnqueueScans(request.Input.InputOrder, [item]);
+
     internal bool TryEnqueueScans(long inputOrder, IReadOnlyList<ItemScan> items)
     {
         if (items.Count == 0)

@@ -17,9 +17,7 @@ public sealed class LatestIconScanSchedulerTests
     {
         var clock = new CooldownClock();
         TaskCompletionSource firstFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<(int Position, long InputOrder)> latestFinished = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
+        TaskCompletionSource<KeyUpEventArgs> latestFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using LatestIconScanScheduler scheduler = new(
             300,
             request =>
@@ -27,25 +25,26 @@ public sealed class LatestIconScanSchedulerTests
                 if (request.Position.X == 1)
                     firstFinished.SetResult();
                 else
-                    latestFinished.SetResult((request.Position.X, request.InputOrder));
+                    latestFinished.SetResult(request.Input);
             },
             () => { },
             clock
         );
 
-        scheduler.Submit(new Vector2(1, 0), 0);
+        scheduler.Submit(CreateClick(1));
         await firstFinished.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        scheduler.Submit(new Vector2(2, 0), 0);
+        scheduler.Submit(CreateClick(2));
         TimeSpan delay = await clock.TimerScheduled.Task.WaitAsync(
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken
         );
         Assert.Equal(TimeSpan.FromMilliseconds(300), delay);
-        scheduler.Submit(new Vector2(3, 0), 0, inputOrder: 42);
+        KeyUpEventArgs latestClick = CreateClick(3);
+        scheduler.Submit(latestClick);
         Assert.False(latestFinished.Task.IsCompleted);
         clock.CompleteCooldown(delay);
-        Assert.Equal(
-            (3, 42L),
+        Assert.Same(
+            latestClick,
             await latestFinished.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)
         );
     }
@@ -79,11 +78,11 @@ public sealed class LatestIconScanSchedulerTests
             requestChanged: () => Interlocked.Increment(ref refreshed)
         );
 
-        scheduler.Submit(new Vector2(1, 0), 0);
+        scheduler.Submit(CreateClick(1));
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        scheduler.Submit(new Vector2(2, 0), 0);
-        scheduler.Submit(new Vector2(3, 0), 0);
-        scheduler.Submit(new Vector2(4, 0), 0);
+        scheduler.Submit(CreateClick(2));
+        scheduler.Submit(CreateClick(3));
+        scheduler.Submit(CreateClick(4));
         Assert.Equal(4, refreshed);
         releaseFirst.Set();
         await latestFinished.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -92,6 +91,8 @@ public sealed class LatestIconScanSchedulerTests
         Assert.Equal([4], presented.ToArray());
         Assert.Equal(2, replaced);
     }
+
+    private static KeyUpEventArgs CreateClick(int x) => new(0, Device.Mouse, new Vector2(x, 0));
 
     private sealed class CooldownClock : TimeProvider
     {

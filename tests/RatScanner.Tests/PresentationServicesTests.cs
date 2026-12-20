@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using RatScanner.FetchModels.TarkovTracker;
 using RatScanner.Presentation;
 using RatScanner.Scan;
@@ -281,7 +282,10 @@ public class ItemQueueTests
     [InlineData("name", "icon")]
     [InlineData("icon", "name")]
     [InlineData("screen", "icon")]
-    public void Older_input_completing_last_cannot_publish(string olderPath, string newerPath)
+    public async System.Threading.Tasks.Task Older_input_completing_last_cannot_publish(
+        string olderPath,
+        string newerPath
+    )
     {
         ItemQueue queue = new();
         KeyUpEventArgs olderInput = new(0, Device.Mouse, RatEye.Vector2.Zero);
@@ -291,9 +295,38 @@ public class ItemQueueTests
         List<ItemScan> notified = [];
         queue.ItemsEnqueued += scans => notified.AddRange(scans);
 
-        // B finishes while A is still working. Delayed screen scans carry A's original input.
-        Assert.True(queue.TryEnqueueScans(newerInput.InputOrder, [newer]));
-        Assert.False(queue.TryEnqueueScans(olderInput.InputOrder, [older]));
+        TaskCompletionSource<LatestIconScanScheduler.Request> scheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using LatestIconScanScheduler scheduler = new(0, request => scheduled.SetResult(request), () => { });
+        scheduler.Submit(olderPath == "icon" ? olderInput : newerInput);
+        LatestIconScanScheduler.Request iconRequest = await scheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+
+        // Synthesize only the detected items. The scheduler and publication methods are real.
+        bool Publish(string path, KeyUpEventArgs input, ItemScan result) =>
+            path switch
+            {
+                "name" => queue.TryPublishNameScan(input, result),
+                "screen" => queue.TryPublishScreenScan(input, [result]),
+                "icon" => queue.TryPublishIconScan(iconRequest, result),
+                _ => throw new ArgumentOutOfRangeException(nameof(path)),
+            };
+
+        TaskCompletionSource releaseOlder = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> CompleteOlderAsync()
+        {
+            await releaseOlder.Task;
+            return Publish(olderPath, olderInput, older);
+        }
+
+        Task<bool> olderCompleted = CompleteOlderAsync();
+        bool newerPublished = Publish(newerPath, newerInput, newer);
+        releaseOlder.SetResult();
+        Assert.True(newerPublished);
+        Assert.False(await olderCompleted);
 
         Assert.Same(newer, queue.Last());
         Assert.Same(newer, Assert.Single(queue)); // The overlay also enumerates this queue.
