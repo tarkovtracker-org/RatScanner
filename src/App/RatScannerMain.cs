@@ -718,7 +718,8 @@ public sealed class RatScannerMain
     /// Monotonic timestamp captured in the input hook, used to measure how long the
     /// click waited before scan work began. Zero when the caller is not a hotkey.
     /// </param>
-    internal void NameScan(Vector2 position, double hookObservedAtMs = 0)
+    /// <param name="inputOrder">The input hook's ordering token, captured before dispatch.</param>
+    internal void NameScan(Vector2 position, double hookObservedAtMs, long inputOrder)
     {
         if (ShouldSkipNameScanForHiddenCursor())
             return;
@@ -821,11 +822,15 @@ public sealed class RatScannerMain
             };
 
             trace.Note("outcome", "ok");
-            awaitingUiReport = true;
             // Enqueue raises PropertyChanged synchronously, so this span covers the
             // whole notification fan-out to the overlay and the main window.
             using (trace.Measure("scan.enqueue_notify"))
-                ItemScans.Enqueue(tempNameScan);
+                awaitingUiReport = ItemScans.TryEnqueueScans(inputOrder, [tempNameScan]);
+            if (!awaitingUiReport)
+            {
+                trace.Note("outcome", "superseded");
+                return;
+            }
             Logger.LogDebug($"NameScan: enqueued scan for item={inspection.Item?.Name}");
         }
         finally
@@ -844,7 +849,7 @@ public sealed class RatScannerMain
     /// <summary>
     /// Perform a name scan over the entire active screen
     /// </summary>
-    internal void NameScanScreen(object? _ = null)
+    internal void NameScanScreen(long inputOrder)
     {
         if (ShouldSkipNameScanForHiddenCursor())
             return;
@@ -909,6 +914,7 @@ public sealed class RatScannerMain
             if (inspections.Count == 0)
                 return;
 
+            List<ItemNameScan> scans = [];
             foreach (RatEye.Processing.Inspection? inspection in inspections)
             {
                 if (inspection.Item is null)
@@ -921,15 +927,14 @@ public sealed class RatScannerMain
                 float markerItemScale = RatEyeEngine.Config.ProcessingConfig.InspectionConfig.MarkerItemScale;
                 toolTipPosition += new Vector2(0, (int)(marker.Height * markerItemScale * scale));
 
-                ItemNameScan tempNameScan = new(inspection, toolTipPosition, RatConfig.ToolTip.Duration);
-
-                ItemScans.Enqueue(tempNameScan);
+                scans.Add(new ItemNameScan(inspection, toolTipPosition, RatConfig.ToolTip.Duration));
             }
+            ItemScans.TryEnqueueScans(inputOrder, scans);
         }
     }
 
-    internal void QueueIconScan(Vector2 position, double hookObservedAtMs) =>
-        _iconScans.Submit(position, hookObservedAtMs);
+    internal void QueueIconScan(Vector2 position, double hookObservedAtMs, long inputOrder) =>
+        _iconScans.Submit(position, hookObservedAtMs, inputOrder);
 
     private void IconScan(LatestIconScanScheduler.Request request)
     {
@@ -1041,11 +1046,15 @@ public sealed class RatScannerMain
             if (WasSuperseded())
                 return;
             trace.Note("outcome", "ok");
-            awaitingUiReport = true;
             // Enqueue raises PropertyChanged synchronously, so this span covers the
             // whole notification fan-out to the overlay and the main window.
             using (trace.Measure("scan.enqueue_notify"))
-                ItemScans.Enqueue(tempIconScan);
+                awaitingUiReport = ItemScans.TryEnqueueScans(request.InputOrder, [tempIconScan]);
+            if (!awaitingUiReport)
+            {
+                trace.Note("outcome", "superseded");
+                return;
+            }
             Logger.LogDebug(
                 $"IconScan: enqueued scan for item={icon.Item?.Name} confidence={icon.DetectionConfidence:F3}"
             );

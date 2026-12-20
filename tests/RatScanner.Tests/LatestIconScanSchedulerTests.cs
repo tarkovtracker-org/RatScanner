@@ -17,7 +17,9 @@ public sealed class LatestIconScanSchedulerTests
     {
         var clock = new CooldownClock();
         TaskCompletionSource firstFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<int> latestFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<(int Position, long InputOrder)> latestFinished = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         using LatestIconScanScheduler scheduler = new(
             300,
             request =>
@@ -25,7 +27,7 @@ public sealed class LatestIconScanSchedulerTests
                 if (request.Position.X == 1)
                     firstFinished.SetResult();
                 else
-                    latestFinished.SetResult(request.Position.X);
+                    latestFinished.SetResult((request.Position.X, request.InputOrder));
             },
             () => { },
             clock
@@ -39,11 +41,11 @@ public sealed class LatestIconScanSchedulerTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(TimeSpan.FromMilliseconds(300), delay);
-        scheduler.Submit(new Vector2(3, 0), 0);
+        scheduler.Submit(new Vector2(3, 0), 0, inputOrder: 42);
         Assert.False(latestFinished.Task.IsCompleted);
         clock.CompleteCooldown(delay);
         Assert.Equal(
-            3,
+            (3, 42L),
             await latestFinished.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)
         );
     }

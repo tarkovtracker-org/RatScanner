@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using RatScanner.FetchModels.TarkovTracker;
 using RatScanner.Presentation;
 using RatScanner.Scan;
@@ -274,6 +275,57 @@ public class ItemQueueTests
         queue.Enqueue(first);
 
         Assert.Equal([first, second], received);
+    }
+
+    [Theory]
+    [InlineData("name", "icon")]
+    [InlineData("icon", "name")]
+    [InlineData("screen", "icon")]
+    public void Older_input_completing_last_cannot_publish(string olderPath, string newerPath)
+    {
+        ItemQueue queue = new();
+        KeyUpEventArgs olderInput = new(0, Device.Mouse, RatEye.Vector2.Zero);
+        KeyUpEventArgs newerInput = new(0, Device.Mouse, RatEye.Vector2.Zero);
+        TestItemScan older = new(long.MaxValue) { Item = new() { Id = olderPath } };
+        TestItemScan newer = new(long.MaxValue) { Item = new() { Id = newerPath } };
+        List<ItemScan> notified = [];
+        queue.ItemsEnqueued += scans => notified.AddRange(scans);
+
+        // B finishes while A is still working. Delayed screen scans carry A's original input.
+        Assert.True(queue.TryEnqueueScans(newerInput.InputOrder, [newer]));
+        Assert.False(queue.TryEnqueueScans(olderInput.InputOrder, [older]));
+
+        Assert.Same(newer, queue.Last());
+        Assert.Same(newer, Assert.Single(queue)); // The overlay also enumerates this queue.
+        Assert.Same(newer, Assert.Single(notified));
+    }
+
+    [Fact]
+    public void Newer_miss_does_not_block_older_success_and_same_input_can_publish_a_screen_batch()
+    {
+        ItemQueue queue = new();
+        TestItemScan first = new(long.MaxValue);
+        TestItemScan second = new(long.MaxValue);
+        TestItemScan third = new(long.MaxValue);
+
+        Assert.False(queue.TryEnqueueScans(2, []));
+        Assert.True(queue.TryEnqueueScans(1, [first]));
+        Assert.True(queue.TryEnqueueScans(1, [second, third]));
+        Assert.Equal([first, second, third], queue.ToArray());
+    }
+
+    [Fact]
+    public void Expiration_and_unordered_items_do_not_reset_the_latest_successful_input()
+    {
+        ItemQueue queue = new();
+        TestItemScan latest = new(long.MaxValue - 1);
+        TestItemScan manual = new(long.MaxValue);
+        Assert.True(queue.TryEnqueueScans(2, [latest]));
+        queue.Enqueue(manual);
+
+        Assert.True(queue.PruneExpired(long.MaxValue - 1));
+        Assert.False(queue.TryEnqueueScans(1, [new TestItemScan(long.MaxValue)]));
+        Assert.Same(manual, Assert.Single(queue));
     }
 
     private sealed class TestItemScan : ItemScan

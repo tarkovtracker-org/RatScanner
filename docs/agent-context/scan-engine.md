@@ -27,6 +27,8 @@ The App owns capture, hotkeys, mapping to tarkov.dev catalog models, and UI. The
 
 Scan entrypoints (`NameScan`, `IconScan`, `NameScanScreen`) call `RatEyeEngine.NewInspection` or inventory icon processing, then wrap results in `ItemNameScan` or `ItemIconScan`. `NameScan` uses `ScanThrottle`. The icon hotkey submits the cursor position directly to a single worker with at most one pending click. A newer click replaces the pending click, invalidates earlier results and schedules an overlay refresh. Both paths use `RatConfig.NameScan.CooldownMs` (default 300 ms) as independent monotonic rate limits. `NameScanScreen` uses the separate 500 ms auto-scan click window.
 
+Name, icon, and delayed screen scans carry the initiating input's order from the hook. The item queue rejects a completion older than the most recent successful scan under its enqueue lock. A miss does not advance that order; a newer icon click still invalidates older icon tooltips even when the click finds nothing. Seed and manual selections are not part of scan input ordering.
+
 Lock order (App): name scan (0) then icon scan (1).
 
 ## Key engine surfaces

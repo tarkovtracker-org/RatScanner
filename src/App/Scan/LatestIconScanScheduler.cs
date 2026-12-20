@@ -23,7 +23,7 @@ internal sealed class LatestIconScanScheduler(
     private bool _running;
     private bool _disposed;
 
-    internal void Submit(Vector2 position, double hookObservedAtMs)
+    internal void Submit(Vector2 position, double hookObservedAtMs, long inputOrder = 0)
     {
         bool replaced;
         lock (_sync)
@@ -33,7 +33,7 @@ internal sealed class LatestIconScanScheduler(
 
             replaced = _pending is not null;
             long sequence = Interlocked.Increment(ref _latestSequence);
-            _pending = new Request(this, sequence, position, hookObservedAtMs, PerfTrace.MonotonicMs());
+            _pending = new Request(this, sequence, position, hookObservedAtMs, PerfTrace.MonotonicMs(), inputOrder);
             if (!_running)
             {
                 _running = true;
@@ -103,12 +103,14 @@ internal sealed class LatestIconScanScheduler(
         long sequence,
         Vector2 position,
         double hookObservedAtMs,
-        double submittedAtMs
+        double submittedAtMs,
+        long inputOrder
     )
     {
         internal Vector2 Position { get; } = position;
         internal double HookObservedAtMs { get; } = hookObservedAtMs;
         internal double SubmittedAtMs { get; } = submittedAtMs;
+        internal long InputOrder { get; } = inputOrder;
         internal bool IsCurrent => sequence == Volatile.Read(ref owner._latestSequence);
     }
 }
