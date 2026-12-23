@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using RatScanner.FetchModels.TarkovTracker;
 using RatScanner.Presentation;
@@ -331,6 +332,54 @@ public class ItemQueueTests
         Assert.Same(newer, queue.Last());
         Assert.Same(newer, Assert.Single(queue)); // The overlay also enumerates this queue.
         Assert.Same(newer, Assert.Single(notified));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Superseded_icon_request_cannot_publish_after_newer_empty_click()
+    {
+        ItemQueue queue = new();
+        List<ItemScan> notified = [];
+        queue.ItemsEnqueued += scans => notified.AddRange(scans);
+        TaskCompletionSource<LatestIconScanScheduler.Request> olderScheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        TaskCompletionSource<LatestIconScanScheduler.Request> newerScheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using ManualResetEventSlim releaseOlder = new();
+        using LatestIconScanScheduler scheduler = new(
+            0,
+            request =>
+            {
+                if (olderScheduled.TrySetResult(request))
+                {
+                    // Keep the older scan in flight while the newer click arrives.
+                    releaseOlder.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    return;
+                }
+
+                newerScheduled.TrySetResult(request);
+            },
+            () => { }
+        );
+
+        scheduler.Submit(new KeyUpEventArgs(0, Device.Mouse, RatEye.Vector2.Zero));
+        LatestIconScanScheduler.Request olderRequest = await olderScheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+        scheduler.Submit(new KeyUpEventArgs(0, Device.Mouse, RatEye.Vector2.Zero));
+        releaseOlder.Set();
+        // The newer click finds nothing, so it never publishes or advances the input order.
+        LatestIconScanScheduler.Request newerRequest = await newerScheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.True(newerRequest.IsCurrent);
+        Assert.False(queue.TryPublishIconScan(olderRequest, new TestItemScan(long.MaxValue)));
+        Assert.Empty(queue);
+        Assert.Empty(notified);
     }
 
     [Fact]
