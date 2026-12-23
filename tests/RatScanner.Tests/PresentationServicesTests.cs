@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using RatScanner.FetchModels.TarkovTracker;
 using RatScanner.Presentation;
 using RatScanner.Scan;
@@ -274,6 +277,137 @@ public class ItemQueueTests
         queue.Enqueue(first);
 
         Assert.Equal([first, second], received);
+    }
+
+    [Theory]
+    [InlineData("name", "icon")]
+    [InlineData("icon", "name")]
+    [InlineData("screen", "icon")]
+    public async System.Threading.Tasks.Task Older_input_completing_last_cannot_publish(
+        string olderPath,
+        string newerPath
+    )
+    {
+        ItemQueue queue = new();
+        KeyUpEventArgs olderInput = new(0, Device.Mouse, RatEye.Vector2.Zero);
+        KeyUpEventArgs newerInput = new(0, Device.Mouse, RatEye.Vector2.Zero);
+        TestItemScan older = new(long.MaxValue) { Item = new() { Id = olderPath } };
+        TestItemScan newer = new(long.MaxValue) { Item = new() { Id = newerPath } };
+        List<ItemScan> notified = [];
+        queue.ItemsEnqueued += scans => notified.AddRange(scans);
+
+        TaskCompletionSource<LatestIconScanScheduler.Request> scheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using LatestIconScanScheduler scheduler = new(0, request => scheduled.SetResult(request), () => { });
+        scheduler.Submit(olderPath == "icon" ? olderInput : newerInput);
+        LatestIconScanScheduler.Request iconRequest = await scheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+
+        // Synthesize only the detected items. The scheduler and publication methods are real.
+        bool Publish(string path, KeyUpEventArgs input, ItemScan result) =>
+            path switch
+            {
+                "name" => queue.TryPublishNameScan(input, result),
+                "screen" => queue.TryPublishScreenScan(input, [result]),
+                "icon" => queue.TryPublishIconScan(iconRequest, result),
+                _ => throw new ArgumentOutOfRangeException(nameof(path)),
+            };
+
+        TaskCompletionSource releaseOlder = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> CompleteOlderAsync()
+        {
+            await releaseOlder.Task;
+            return Publish(olderPath, olderInput, older);
+        }
+
+        Task<bool> olderCompleted = CompleteOlderAsync();
+        bool newerPublished = Publish(newerPath, newerInput, newer);
+        releaseOlder.SetResult();
+        Assert.True(newerPublished);
+        Assert.False(await olderCompleted);
+
+        Assert.Same(newer, queue.Last());
+        Assert.Same(newer, Assert.Single(queue)); // The overlay also enumerates this queue.
+        Assert.Same(newer, Assert.Single(notified));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Superseded_icon_request_cannot_publish_after_newer_empty_click()
+    {
+        ItemQueue queue = new();
+        List<ItemScan> notified = [];
+        queue.ItemsEnqueued += scans => notified.AddRange(scans);
+        TaskCompletionSource<LatestIconScanScheduler.Request> olderScheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        TaskCompletionSource<LatestIconScanScheduler.Request> newerScheduled = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using ManualResetEventSlim releaseOlder = new();
+        using LatestIconScanScheduler scheduler = new(
+            0,
+            request =>
+            {
+                if (olderScheduled.TrySetResult(request))
+                {
+                    // Keep the older scan in flight while the newer click arrives.
+                    releaseOlder.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    return;
+                }
+
+                newerScheduled.TrySetResult(request);
+            },
+            () => { }
+        );
+
+        scheduler.Submit(new KeyUpEventArgs(0, Device.Mouse, RatEye.Vector2.Zero));
+        LatestIconScanScheduler.Request olderRequest = await olderScheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+        scheduler.Submit(new KeyUpEventArgs(0, Device.Mouse, RatEye.Vector2.Zero));
+        releaseOlder.Set();
+        // The newer click finds nothing, so it never publishes or advances the input order.
+        LatestIconScanScheduler.Request newerRequest = await newerScheduled.Task.WaitAsync(
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.True(newerRequest.IsCurrent);
+        Assert.False(queue.TryPublishIconScan(olderRequest, new TestItemScan(long.MaxValue)));
+        Assert.Empty(queue);
+        Assert.Empty(notified);
+    }
+
+    [Fact]
+    public void Newer_miss_does_not_block_older_success_and_same_input_can_publish_a_screen_batch()
+    {
+        ItemQueue queue = new();
+        TestItemScan first = new(long.MaxValue);
+        TestItemScan second = new(long.MaxValue);
+        TestItemScan third = new(long.MaxValue);
+
+        Assert.False(queue.TryEnqueueScans(2, []));
+        Assert.True(queue.TryEnqueueScans(1, [first]));
+        Assert.True(queue.TryEnqueueScans(1, [second, third]));
+        Assert.Equal([first, second, third], queue.ToArray());
+    }
+
+    [Fact]
+    public void Expiration_and_unordered_items_do_not_reset_the_latest_successful_input()
+    {
+        ItemQueue queue = new();
+        TestItemScan latest = new(long.MaxValue - 1);
+        TestItemScan manual = new(long.MaxValue);
+        Assert.True(queue.TryEnqueueScans(2, [latest]));
+        queue.Enqueue(manual);
+
+        Assert.True(queue.PruneExpired(long.MaxValue - 1));
+        Assert.False(queue.TryEnqueueScans(1, [new TestItemScan(long.MaxValue)]));
+        Assert.Same(manual, Assert.Single(queue));
     }
 
     private sealed class TestItemScan : ItemScan

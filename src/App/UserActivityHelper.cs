@@ -857,6 +857,11 @@ public enum WM : uint
 
 internal class KeyUpEventArgs : EventArgs
 {
+    private static long _nextInputOrder;
+
+    // Captured before dispatch, so ThreadPool scheduling cannot reorder scan inputs.
+    internal readonly long InputOrder = Interlocked.Increment(ref _nextInputOrder);
+
     internal bool Handled;
 
     internal int VKCode;

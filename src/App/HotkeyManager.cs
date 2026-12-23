@@ -166,7 +166,7 @@ internal sealed class HotkeyManager : IDisposable
         Wrap(() =>
         {
             Logger.LogDebug("OnNameScanHotkey: ENTER");
-            _owner.NameScan(e.CursorPosition, e.HookObservedAtMs);
+            _owner.NameScan(e);
             // Claim the auto-scan window atomically so concurrent Task.Run handlers from a
             // real double-click cannot both pass the debounce and both call NameScanScreen.
             long now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
@@ -189,7 +189,7 @@ internal sealed class HotkeyManager : IDisposable
                                     if (_disposed)
                                         return;
                                 }
-                                _owner.NameScanScreen();
+                                _owner.NameScanScreen(e);
                             }),
                         TaskScheduler.Default
                     );
@@ -200,6 +200,6 @@ internal sealed class HotkeyManager : IDisposable
 
     private void OnIconScanHotkey(object? sender, KeyUpEventArgs e)
     {
-        _owner.QueueIconScan(e.CursorPosition, e.HookObservedAtMs);
+        _owner.QueueIconScan(e);
     }
 }

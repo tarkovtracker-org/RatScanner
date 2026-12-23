@@ -18,6 +18,7 @@ public class ItemQueue : IEnumerable<ItemScan>
     private readonly ConcurrentQueue<ItemScan> queue = new();
     private readonly Queue<IReadOnlyList<ItemScan>> pendingNotifications = new();
     private bool isDrainingNotifications;
+    private long latestPublishedInputOrder;
     public event EventHandler? Changed;
     internal event Action<IReadOnlyList<ItemScan>>? ItemsEnqueued;
     internal event Action? IconTooltipsInvalidated;
@@ -45,28 +46,38 @@ public class ItemQueue : IEnumerable<ItemScan>
     internal long? GetNextExpiration(long now) =>
         queue.Where(scan => scan.DissapearAt > now).Select(scan => (long?)scan.DissapearAt).Min();
 
-    public virtual void Enqueue(ItemScan item)
-    {
-        bool shouldDrain;
-        lock (enqueueSync)
-        {
-            queue.Enqueue(item);
-            pendingNotifications.Enqueue([item]);
-            shouldDrain = !isDrainingNotifications;
-            isDrainingNotifications = true;
-        }
-
-        if (shouldDrain)
-            DrainNotifications();
-    }
+    public virtual void Enqueue(ItemScan item) => TryEnqueueScans(0, [item]);
 
     public void EnqueueRange<T>(List<T> items)
-        where T : ItemScan
+        where T : ItemScan => TryEnqueueScans(0, items);
+
+    internal bool TryPublishNameScan(KeyUpEventArgs input, ItemScan item) => TryEnqueueScans(input.InputOrder, [item]);
+
+    internal bool TryPublishScreenScan(KeyUpEventArgs input, IReadOnlyList<ItemScan> items) =>
+        TryEnqueueScans(input.InputOrder, items);
+
+    internal bool TryPublishIconScan(LatestIconScanScheduler.Request request, ItemScan item) =>
+        request.IsCurrent && TryEnqueueScans(request.Input.InputOrder, [item]);
+
+    internal bool TryEnqueueScans(long inputOrder, IReadOnlyList<ItemScan> items)
     {
+        if (items.Count == 0)
+            return false;
+
         bool shouldDrain;
         lock (enqueueSync)
         {
-            items.ForEach(queue.Enqueue);
+            // Check and publish together; a stale result must reach neither history nor either UI.
+            // Zero is a seed/manual enqueue. Equal orders allow the same click's delayed screen scan.
+            if (inputOrder != 0)
+            {
+                if (inputOrder < latestPublishedInputOrder)
+                    return false;
+                latestPublishedInputOrder = inputOrder;
+            }
+
+            foreach (ItemScan item in items)
+                queue.Enqueue(item);
             pendingNotifications.Enqueue(items);
             shouldDrain = !isDrainingNotifications;
             isDrainingNotifications = true;
@@ -74,6 +85,7 @@ public class ItemQueue : IEnumerable<ItemScan>
 
         if (shouldDrain)
             DrainNotifications();
+        return true;
     }
 
     private void DrainNotifications()
